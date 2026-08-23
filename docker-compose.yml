@@ -1,0 +1,40 @@
+services:
+  doorbell:
+    build: .
+    image: reolink-sip-bridge
+    container_name: Doorbell
+    # SIP and RTP need real host addresses in their headers; a bridge network
+    # would put unroutable ones there.
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      # -- doorbell ---------------------------------------------------------
+      REOLINK_HOST: 198.51.100.200
+      # Reolink's own default account is `admin`; a dedicated user is better.
+      REOLINK_USERNAME: admin
+      REOLINK_PASSWORD: ${REOLINK_PASSWORD}
+
+      # -- SIP --------------------------------------------------------------
+      SIP_SERVER: 198.51.100.50
+      # 5160 = Asterisk/FreePBX chan_sip, 5060 = chan_pjsip and standard SIP.
+      # `python tools/probe.py --sip` reports which one answers.
+      SIP_PORT: "5160"
+      # The extension this bridge registers as.
+      SIP_USERNAME: "CHANGEME"
+      SIP_PASSWORD: ${SIP_PASSWORD}
+      SIP_DISPLAY_NAME: Doorbell
+      # The address of the host running this container, not the PBX. Wrong
+      # value here means registration succeeds and audio goes nowhere.
+      SIP_BIND_IP: 198.51.100.100
+
+      # -- behaviour --------------------------------------------------------
+      # Extension/number to dial when the button is pressed.
+      RING_TARGET: "CHANGEME"
+      SPEAKER_DRAIN_MS: "1600"          # of the camera's ~2000ms cushion
+      BUTTON_CHIME_MS: "3000"           # measure your unit's chime and adjust
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

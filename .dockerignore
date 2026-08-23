@@ -1,0 +1,14 @@
+# Secrets never belong in an image layer; compose passes them at runtime.
+.env
+.env.*
+!.env.example
+
+.venv/
+.idea/
+.git/
+__pycache__/
+*.pyc
+*.wav
+tune/
+sync.sh
+README.md

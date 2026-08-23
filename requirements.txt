@@ -1,0 +1,4 @@
+python-dotenv>=1.0
+requests>=2.31
+reolink-aio>=0.21.8
+pjsua2-python>=2.15.1
