@@ -50,12 +50,15 @@ host networking means those must not collide.
 ## Configuration
 
 Everything lives in `.env` (see `.env.example`). Most of it is addresses and
-credentials. These four are the ones worth understanding:
+credentials. These are the ones worth understanding:
 
 | Key                | Default | What it does                                                                                                                                          |
 |--------------------|---------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `MIC_GAIN_DB`      | `0`     | Gain on the doorbell microphone, in dB. `0` leaves the stream untouched; raise it only if visitors come through quietly.                              |
 | `AUDIO_TARGET_MS`  | `60`    | How much audio the bridge will hold in each direction. This is delay you hear; lower is snappier, too low turns a hiccup into a dropout.              |
+| `AUDIO_QUIET_PEAK` | `600`   | Absolute floor on what counts as a pause, in raw sample units (`0`–`32767`; `600` ≈ −35 dBFS). See [Pauses](#pauses).                                 |
+| `AUDIO_QUIET_OVER_FLOOR` | `1.8` | The other half of the same threshold: this far above the tracked noise floor is somebody talking. `1.8` ≈ 5 dB. See [Pauses](#pauses).                |
+| `MIC_QUIET_*` / `SPEAKER_QUIET_*` | *(unset)* | Per-direction overrides of the two above. See [Pauses](#pauses).                                                                    |
 | `SPEAKER_DRAIN_MS` | `1600`  | How much of the camera's own playout cushion to reclaim. **Do not raise to 2000** — a camera that runs dry stops playing until the stream is rebuilt. |
 | `BUTTON_CHIME_MS`  | `3000`  | How long the doorbell's own chime lasts. The speaker is opened only after this.                                                                       |
 
@@ -116,9 +119,51 @@ So each buffer sheds excess deliberately (`FrameBuffer._trim`), dropping 20 ms
 of *pause* at a time: inaudible, and conversation is mostly pauses. How much
 cushion to keep is not knowable in advance, so the buffer finds it — starting
 at `AUDIO_TARGET_MS`, growing when it runs dry *while someone is speaking*, and
-giving it back once the trouble stops. Speech is judged against a tracked noise
-floor rather than a fixed threshold, since mic gain and a noisy doorway both
-lift ordinary room tone above any constant you might pick.
+giving it back once the trouble stops.
+
+### Pauses
+
+A frame is a pause when its loudest sample is at or below
+
+    max(AUDIO_QUIET_PEAK, noise floor x AUDIO_QUIET_OVER_FLOOR)
+
+Speech is judged against a *tracked* noise floor rather than a fixed threshold,
+since mic gain and a noisy doorway both lift ordinary room tone above any
+constant you might pick. The same threshold governs both directions, and it is
+the only level test in the bridge — nothing is muted or gated by loudness;
+audio under it is merely the first thing thrown away when there is delay to
+shed.
+
+Two places act on it. `FrameBuffer._trim` deletes pauses when a direction is
+holding more than `AUDIO_TARGET_MS`, and the speaker drops half its packets
+during pauses until `SPEAKER_DRAIN_MS` of the camera's cushion is reclaimed.
+So a talker quiet enough to sit under the threshold can be thinned — lower
+both values if that happens.
+
+**Turning it off** takes `AUDIO_QUIET_PEAK=0` *and* `AUDIO_QUIET_OVER_FLOOR=0`;
+they are combined with `max()`, so zeroing one leaves the other in charge, and
+the adaptive half dominates in any real room. With both at zero only digital
+silence is a pause, which means nothing is ever cut — and also that `_trim`
+has nothing to drop. Delay then settles wherever a burst leaves it and is
+released only when the direction hits its hard 200 ms cap, which drops the
+oldest audio mid-word. `SPEAKER_DRAIN_MS=0` disables just the camera-cushion
+reclaim, at the cost of keeping the camera's full ~2 s of delay.
+
+**Per direction.** `MIC_QUIET_PEAK` / `MIC_QUIET_OVER_FLOOR` override the pair
+for doorbell → caller, and `SPEAKER_QUIET_PEAK` / `SPEAKER_QUIET_OVER_FLOOR`
+for caller → doorbell; unset, each falls back to the `AUDIO_QUIET_*` value.
+The split is worth having because the two paths fail differently. ffmpeg hands
+over the microphone in 64 ms bursts, sometimes three at once, so that
+direction really does accumulate backlog and trimming is what holds it at
+`AUDIO_TARGET_MS` — it is also where a visitor standing back from a noisy door
+is most likely to be clipped. The speaker side is fed one frame per 20 ms by
+PJSIP and rarely builds a backlog at all.
+
+Whether a direction needs it is measurable rather than a guess: every call
+ends with a `FrameBuffer.stats()` line per direction, and its `Nms trimmed`
+figure is exactly how much audio that threshold removed. If `doorbell-mic`
+reports `0ms trimmed` across a few real calls, switching that direction off
+costs nothing.
 
 The camera adds a cushion of its own, which is the larger half of the
 caller-to-door delay; see [Gotchas](#gotchas).

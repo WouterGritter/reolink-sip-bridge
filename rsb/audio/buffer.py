@@ -15,7 +15,10 @@ hand-off needs a buffer. Three rules shape this one:
   forever, and depth is delay.
 
 Shedding takes pauses first, so latency disappears between words rather than in
-the middle of one.
+the middle of one. What counts as a pause is tunable, and can be turned off
+entirely (`quiet_peak` and `over_floor` both 0), which leaves only digital
+silence droppable: nothing is ever cut, but backlog then has nowhere to go and
+sits as delay until the hard `max_ms` cap sheds it the ugly way.
 
 `target_ms` is only a floor. The cushion a producer needs depends on how evenly
 it feeds us, so the buffer finds it: grow on running dry *while someone is
@@ -32,7 +35,8 @@ from . import pcm
 
 # A pause is measured against the room, not an absolute level: mic gain and a
 # noisy doorway both lift room tone above any fixed threshold, and then nothing
-# is ever quiet.
+# is ever quiet. Both halves are per-buffer, so AUDIO_QUIET_PEAK and
+# AUDIO_QUIET_OVER_FLOOR can retune or disable them.
 QUIET_PEAK = 600        # hard floor, about -35 dBFS
 OVER_FLOOR = 1.8        # this far above the noise floor is somebody talking
 FLOOR_RISE = 1.02       # per write: falls to a new quiet at once, rises slowly
@@ -50,8 +54,11 @@ def _bytes_for(milliseconds: int) -> int:
 
 class FrameBuffer:
     def __init__(self, max_ms: int = 200, target_ms: int | None = None,
-                 name: str = "") -> None:
+                 name: str = "", quiet_peak: int = QUIET_PEAK,
+                 over_floor: float = OVER_FLOOR) -> None:
         self.name = name
+        self.quiet_peak = max(0, quiet_peak)
+        self.over_floor = max(0.0, over_floor)
         self.max_bytes = _bytes_for(max_ms)
         self.floor_bytes = (self.max_bytes if target_ms is None
                             else min(_bytes_for(target_ms), self.max_bytes))
@@ -124,8 +131,12 @@ class FrameBuffer:
 
     @property
     def _quiet_level(self) -> float:
-        """Peak below which a frame is a pause. Lock held."""
-        return max(QUIET_PEAK, self._floor * OVER_FLOOR)
+        """Peak below which a frame is a pause. Lock held.
+
+        Zero on both halves leaves this at 0, and since a frame has to be *at
+        or below* it to count, only digital silence is then a pause.
+        """
+        return max(self.quiet_peak, self._floor * self.over_floor)
 
     @property
     def target_ms(self) -> float:
@@ -187,6 +198,7 @@ class FrameBuffer:
         return (f"{self.name or 'buffer'}: {self.buffered_ms:.0f}ms buffered, "
                 f"target settled at {self.target_ms:.0f}ms, "
                 f"noise floor {self._floor:.0f}, "
+                f"pause at/below {self._quiet_level:.0f}, "
                 f"{self.dropouts} dropouts ({self.underruns} underruns), "
                 f"{as_ms(self.trimmed_bytes):.0f}ms trimmed, "
                 f"{as_ms(self.dropped_bytes):.0f}ms dropped")

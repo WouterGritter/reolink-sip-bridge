@@ -9,6 +9,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from .audio.buffer import OVER_FLOOR, QUIET_PEAK
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
 
@@ -27,6 +29,11 @@ def _get(name: str, default: str | None = None, required: bool = False) -> str:
 def _int(name: str, default: int) -> int:
     raw = os.getenv(name, "")
     return int(raw) if raw else default
+
+
+def _float(name: str, default: float) -> float:
+    raw = os.getenv(name, "").strip()
+    return float(raw) if raw else default
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -80,6 +87,10 @@ class BridgeConfig:
     auto_answer: bool
     max_call_seconds: int
     audio_target_ms: int
+    mic_quiet_peak: int
+    mic_quiet_over_floor: float
+    speaker_quiet_peak: int
+    speaker_quiet_over_floor: float
     speaker_drain_ms: int
     chime_ms: int
     ffmpeg_path: str
@@ -121,6 +132,14 @@ def load(require_doorbell: bool = False, require_sip: bool = False) -> Config:
         rtp_port_low=_int("SIP_RTP_PORT_LOW", 10000),
         rtp_port_high=_int("SIP_RTP_PORT_HIGH", 10020),
     )
+    # AUDIO_QUIET_* sets both directions; the per-direction keys override it.
+    # They are worth splitting: the two paths fail differently. The microphone
+    # is fed by ffmpeg in bursts and needs trimming to stay at target, while
+    # the speaker is fed one frame per 20ms by PJSIP and rarely builds any
+    # backlog at all -- so the door->caller side is usually the one paying for
+    # this, and the one where a soft visitor gets clipped.
+    quiet_peak = _int("AUDIO_QUIET_PEAK", QUIET_PEAK)
+    over_floor = _float("AUDIO_QUIET_OVER_FLOOR", OVER_FLOOR)
     bridge = BridgeConfig(
         ring_target=_get("RING_TARGET"),
         ring_timeout=_int("RING_TIMEOUT", 45),
@@ -128,6 +147,10 @@ def load(require_doorbell: bool = False, require_sip: bool = False) -> Config:
         auto_answer=_bool("AUTO_ANSWER", True),
         max_call_seconds=_int("MAX_CALL_SECONDS", 300),
         audio_target_ms=_int("AUDIO_TARGET_MS", 60),
+        mic_quiet_peak=_int("MIC_QUIET_PEAK", quiet_peak),
+        mic_quiet_over_floor=_float("MIC_QUIET_OVER_FLOOR", over_floor),
+        speaker_quiet_peak=_int("SPEAKER_QUIET_PEAK", quiet_peak),
+        speaker_quiet_over_floor=_float("SPEAKER_QUIET_OVER_FLOOR", over_floor),
         speaker_drain_ms=_int("SPEAKER_DRAIN_MS", 1600),
         chime_ms=_int("BUTTON_CHIME_MS", 3000),
         ffmpeg_path=_get("FFMPEG_PATH", "ffmpeg"),

@@ -22,7 +22,7 @@ import time
 from typing import Optional
 
 from ..audio import pcm
-from ..audio.buffer import FrameBuffer
+from ..audio.buffer import OVER_FLOOR, QUIET_PEAK, FrameBuffer
 from ..config import DoorbellConfig
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,6 +47,8 @@ class DoorbellMic:
         target_ms: int = 60,
         gain_db: Optional[float] = None,
         agc: Optional[bool] = None,
+        quiet_peak: int = QUIET_PEAK,
+        over_floor: float = OVER_FLOOR,
     ) -> None:
         self.cfg = cfg
         self.ffmpeg = ffmpeg
@@ -54,7 +56,8 @@ class DoorbellMic:
         self.gain_db = cfg.mic_gain_db if gain_db is None else gain_db
         self.agc = cfg.mic_agc if agc is None else agc
         self.buffer = FrameBuffer(max_ms=buffer_ms, target_ms=target_ms,
-                                  name="doorbell-mic")
+                                  name="doorbell-mic", quiet_peak=quiet_peak,
+                                  over_floor=over_floor)
         self._process: Optional[subprocess.Popen] = None
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()

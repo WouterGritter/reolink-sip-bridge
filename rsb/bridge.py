@@ -69,6 +69,11 @@ class Bridge:
             "" if self.cfg.bridge.auto_answer else " (auto-answer OFF)",
             self.cfg.bridge.ring_target or "nobody (RING_TARGET unset)",
         )
+        for direction in self._pauses_disabled():
+            _LOGGER.warning(
+                "pause detection is off for %s: no audio will ever be cut "
+                "there, but delay can no longer be shed between words and "
+                "will sit wherever a burst leaves it", direction)
         try:
             asyncio.run(self.events.run())
         except KeyboardInterrupt:
@@ -186,13 +191,29 @@ class Bridge:
         _LOGGER.info("held for %.1fs", time.monotonic() - started)
 
     # -- the actual bridging ------------------------------------------------
+    def _pauses_disabled(self) -> list[str]:
+        """Directions with no pause detection, for the warning at startup."""
+        bridge = self.cfg.bridge
+        directions = (
+            ("doorbell -> caller",
+             bridge.mic_quiet_peak, bridge.mic_quiet_over_floor),
+            ("caller -> doorbell",
+             bridge.speaker_quiet_peak, bridge.speaker_quiet_over_floor),
+        )
+        return [name for name, peak, floor in directions if not (peak or floor)]
+
     def _open_doorbell(self) -> Doorbell:
-        target = self.cfg.bridge.audio_target_ms
-        mic = DoorbellMic(self.cfg.doorbell, self.cfg.bridge.ffmpeg_path,
-                          target_ms=target)
+        bridge = self.cfg.bridge
+        target = bridge.audio_target_ms
+        mic = DoorbellMic(self.cfg.doorbell, bridge.ffmpeg_path,
+                          target_ms=target,
+                          quiet_peak=bridge.mic_quiet_peak,
+                          over_floor=bridge.mic_quiet_over_floor)
         speaker = DoorbellSpeaker(
             self.cfg.doorbell, target_ms=target,
-            drain_ms=self.cfg.bridge.speaker_drain_ms)
+            drain_ms=bridge.speaker_drain_ms,
+            quiet_peak=bridge.speaker_quiet_peak,
+            over_floor=bridge.speaker_quiet_over_floor)
         mic.start()
         speaker.start()
         return mic, speaker

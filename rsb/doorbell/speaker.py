@@ -32,7 +32,7 @@ import time
 from typing import Optional
 
 from ..audio import g711, pcm
-from ..audio.buffer import FrameBuffer
+from ..audio.buffer import OVER_FLOOR, QUIET_PEAK, FrameBuffer
 from ..config import DoorbellConfig
 from .rtsp import MediaDescription, RtspClient, RtspError
 
@@ -98,12 +98,15 @@ class DoorbellSpeaker:
         target_ms: int = 60,
         interleaved_channel: int = 0,
         drain_ms: int = 1600,
+        quiet_peak: int = QUIET_PEAK,
+        over_floor: float = OVER_FLOOR,
     ) -> None:
         self.cfg = cfg
         self.stream = stream or cfg.stream
         self.channel = interleaved_channel
         self.buffer = FrameBuffer(max_ms=buffer_ms, target_ms=target_ms,
-                                  name="doorbell-speaker")
+                                  name="doorbell-speaker",
+                                  quiet_peak=quiet_peak, over_floor=over_floor)
         self.codec = ""
         self._client: Optional[RtspClient] = None
         self._packetizer: Optional[RtpPacketizer] = None
