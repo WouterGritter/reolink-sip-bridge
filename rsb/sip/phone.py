@@ -358,6 +358,12 @@ class SipPhone:
         # No echo canceller: it costs a delay line, and the camera already
         # mutes its microphone while its speaker plays.
         config.medConfig.ecTailLen = 0
+        # PJSIP leaves silence suppression on. Below an adaptive threshold of
+        # its own it stops sending RTP at all, which clips the start of a word
+        # and can swallow a visitor who talks quietly -- a third gate on top of
+        # the two the bridge already applies, and the only one we cannot see.
+        # The bandwidth it saves is meaningless for one G.711 call on a LAN.
+        config.medConfig.noVad = not self.cfg.vad
         config.medConfig.jbInit = JITTER_INIT_MS
         config.medConfig.jbMinPre = JITTER_MIN_MS
         config.medConfig.jbMaxPre = JITTER_MAX_PREFETCH_MS
@@ -380,6 +386,10 @@ class SipPhone:
         _LOGGER.info("pjsip %s started on %s:%s",
                      endpoint.libVersion().full,
                      self.cfg.bind_ip or "0.0.0.0", self.cfg.bind_port)
+        if self.cfg.vad:
+            _LOGGER.info("SIP_VAD is on: PJSIP will stop sending RTP below its "
+                         "own silence threshold, so quiet audio to the caller "
+                         "may be suppressed between words")
 
         account = _Account(self)
         account.create(self._account_config())

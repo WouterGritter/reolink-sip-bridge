@@ -59,6 +59,7 @@ credentials. These are the ones worth understanding:
 | `AUDIO_QUIET_PEAK` | `600`   | Absolute floor on what counts as a pause, in raw sample units (`0`–`32767`; `600` ≈ −35 dBFS). See [Pauses](#pauses).                                 |
 | `AUDIO_QUIET_OVER_FLOOR` | `1.8` | The other half of the same threshold: this far above the tracked noise floor is somebody talking. `1.8` ≈ 5 dB. See [Pauses](#pauses).                |
 | `MIC_QUIET_*` / `SPEAKER_QUIET_*` | *(unset)* | Per-direction overrides of the two above. See [Pauses](#pauses).                                                                    |
+| `SIP_VAD`          | `false` | PJSIP's own silence suppression towards the caller. Off here, unlike stock pjsua; `true` restores it. See [Pauses](#pauses).                          |
 | `SPEAKER_DRAIN_MS` | `1600`  | How much of the camera's own playout cushion to reclaim. **Do not raise to 2000** — a camera that runs dry stops playing until the stream is rebuilt. |
 | `BUTTON_CHIME_MS`  | `3000`  | How long the doorbell's own chime lasts. The speaker is opened only after this.                                                                       |
 
@@ -164,6 +165,16 @@ ends with a `FrameBuffer.stats()` line per direction, and its `Nms trimmed`
 figure is exactly how much audio that threshold removed. If `doorbell-mic`
 reports `0ms trimmed` across a few real calls, switching that direction off
 costs nothing.
+
+**A third gate lives below all of this.** PJSIP does its own silence
+detection on the leg to the caller and simply stops sending RTP underneath it,
+which clips the start of a word and can swallow a quiet visitor. `pjsua`
+enables it by default (`MediaConfig.noVad` is `false` out of the box, verified
+against pjsua2 2.15.1); this bridge sets `SIP_VAD=false` and disables it,
+since the bandwidth it saves is meaningless for one G.711 call on a LAN. It is
+the least visible of the three — nothing is logged when it fires — so it is
+worth ruling out before chasing the two above. `SIP_VAD=true` restores stock
+pjsua behaviour.
 
 The camera adds a cushion of its own, which is the larger half of the
 caller-to-door delay; see [Gotchas](#gotchas).

@@ -77,6 +77,7 @@ class SipConfig:
     bind_port: int
     rtp_port_low: int
     rtp_port_high: int
+    vad: bool
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,7 @@ def load(require_doorbell: bool = False, require_sip: bool = False) -> Config:
         bind_port=_int("SIP_BIND_PORT", 5060),
         rtp_port_low=_int("SIP_RTP_PORT_LOW", 10000),
         rtp_port_high=_int("SIP_RTP_PORT_HIGH", 10020),
+        vad=_bool("SIP_VAD", False),
     )
     # AUDIO_QUIET_* sets both directions; the per-direction keys override it.
     # They are worth splitting: the two paths fail differently. The microphone
