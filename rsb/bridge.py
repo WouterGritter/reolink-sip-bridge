@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import signal
 import threading
 import time
 from typing import Optional
@@ -75,11 +76,24 @@ class Bridge:
                 "there, but delay can no longer be shed between words and "
                 "will sit wherever a burst leaves it", direction)
         try:
-            asyncio.run(self.events.run())
+            asyncio.run(self._serve())
         except KeyboardInterrupt:
             pass
         finally:
             self.stop()
+
+    async def _serve(self) -> None:
+        # SIGUSR1 presses the button: the whole outbound flow, rings, hold
+        # tone and doorbell audio included, without anyone at the door.
+        # `docker kill -s USR1 <container>`. Not on Windows, which has no USR1.
+        if hasattr(signal, "SIGUSR1"):
+            asyncio.get_running_loop().add_signal_handler(
+                signal.SIGUSR1, self._simulate_press)
+        await self.events.run()
+
+    def _simulate_press(self) -> None:
+        _LOGGER.info("SIGUSR1: simulating a button press")
+        self._on_button()
 
     def stop(self) -> None:
         if self._stop.is_set():

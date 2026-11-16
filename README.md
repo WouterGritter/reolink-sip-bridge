@@ -200,6 +200,15 @@ therefore run in parallel rather than in sequence:
    ringing-tone cadence leaves seconds of silence between beeps, which over a
    wait this short sounds like a dead line; adjust it in `rsb/audio/hold.py`.
 
+To try this without going to the door, send the bridge `SIGUSR1`:
+
+    docker compose kill -s USR1 doorbell     # or: kill -USR1 <pid>
+
+It runs the same path as a real press, ringing, hold tone and doorbell audio
+included, so whoever is at the door can hear and be heard. Two differences:
+the camera plays no chime (the bridge still waits `BUTTON_CHIME_MS`, so the
+timing is the same), and `RING_DEBOUNCE` does not apply.
+
 ## The doorbell
 
 Findings are from a Reolink Video Doorbell WiFi on fw `v3.0.0.4662_2503122270`.
