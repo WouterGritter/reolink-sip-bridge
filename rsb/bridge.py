@@ -174,7 +174,7 @@ class Bridge:
                 session.hangup()
 
     def _hold(self, session: CallSession, ready: threading.Event) -> None:
-        """Play a ringing tone at whoever answered until the door can hear them.
+        """Play a hold tone at whoever answered until the door can hear them.
 
         Silence is indistinguishable from a dead line; they would hang up
         before the doorbell ever said hello.

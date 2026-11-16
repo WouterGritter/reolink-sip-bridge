@@ -76,7 +76,7 @@ answering.
     rsb/audio/pcm.py         the internal audio bus format + helpers
     rsb/audio/buffer.py      thread-safe buffer between a producer and PJSIP
     rsb/audio/g711.py        mu-law/A-law conversion (backchannel only)
-    rsb/audio/hold.py        the "door not ready yet" ringing tone
+    rsb/audio/hold.py        the "door not ready yet" hold tone
     rsb/audio/wav.py         WAV read/write, for the diagnostic tools
     rsb/audio/testsignal.py  tones the diagnostic tools play and measure
     rsb/sip/phone.py         PJSIP endpoint: register, answer, dial
@@ -195,9 +195,10 @@ therefore run in parallel rather than in sequence:
 1. the phone rings **immediately** — a visitor who pressed a button expects
    something to happen;
 2. after `BUTTON_CHIME_MS` the camera's audio opens, primes and drains;
-3. anyone who answers before that finishes hears a ringing tone until both ends
-   are ready. It is the Dutch cadence (425 Hz, 1 s on / 4 s off); change it in
-   `rsb/audio/hold.py` if your country's is different.
+3. anyone who answers before that finishes hears a short pip, quickly
+   repeated (425 Hz, 150 ms on / 450 ms off), until both ends are ready. A
+   ringing-tone cadence leaves seconds of silence between beeps, which over a
+   wait this short sounds like a dead line; adjust it in `rsb/audio/hold.py`.
 
 ## The doorbell
 
