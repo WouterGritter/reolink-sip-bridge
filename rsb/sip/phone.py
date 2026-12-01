@@ -5,12 +5,14 @@
 Nothing above this module imports pjsua2; the rest of the bridge sees only
 `SipPhone` and `CallSession`, whose audio is plain bus-format PCM.
 
-Two threading rules, both easy to get wrong:
+Three threading rules, all easy to get wrong:
 
 * PJSIP invokes callbacks on its own threads, and any of *our* threads calling
   into pjsua2 must be registered first -- see `_register_thread`.
 * media objects must be destroyed while the endpoint is still alive, or the C++
   destructor aborts the process on shutdown.
+* a `pj.Call` and our media port must never be left to the garbage collector,
+  nor destroyed right after a call ends -- see `_destroy_old_calls`.
 """
 from __future__ import annotations
 
@@ -38,6 +40,10 @@ JITTER_INIT_MS = 40
 JITTER_MIN_MS = 20
 JITTER_MAX_PREFETCH_MS = 80
 JITTER_MAX_MS = 200
+
+# A finished pj.Call is only destroyed once it has been disconnected this long,
+# so PJSIP is done tearing it down -- see SipPhone._destroy_old_calls.
+CALL_DESTROY_AFTER = 5.0
 
 
 class SipError(RuntimeError):
@@ -183,6 +189,8 @@ class CallSession:
         and staying bound to the old one leaves audio arriving at PJSIP but
         never reaching us.
         """
+        if self._closed:                # torn down already; nothing to wire
+            return
         if self._port is None:
             fmt = pj.MediaFormatAudio()
             fmt.type = pj.PJMEDIA_TYPE_AUDIO
@@ -232,15 +240,15 @@ class CallSession:
                 _LOGGER.info("audio path up with %s", self.peer or "unknown")
 
     def _teardown_media(self) -> None:
+        """Unhook our port, but keep it: SipPhone._destroy_old_calls frees it.
+
+        PJSIP applies conference changes asynchronously, on a later tick of
+        the media clock, and says not to assume a port stops getting frames
+        when stopTransmit or its removal returns. Destroying it here let a
+        tick already under way call into freed memory and corrupt the heap.
+        """
         self.bridge(None, None)
         self._disconnect_audio()
-        port, self._port = self._port, None
-        if port is None:
-            return
-        # Drop the last reference while the endpoint still exists, or the
-        # destructor aborts in pjmedia_conf_remove_port.
-        del port
-        gc.collect()
 
     def _on_disconnected(self) -> None:
         self._connected.clear()
@@ -269,6 +277,8 @@ class _Call(pj.Call):
         super().__init__(account, call_id)
         self._session = session
         session._call = self
+        self.disconnected_at: Optional[float] = None
+        session._phone._calls[id(self)] = self      # see _destroy_old_calls
 
     def onCallState(self, prm) -> None:
         try:
@@ -283,6 +293,7 @@ class _Call(pj.Call):
             _LOGGER.info("call with %s disconnected (%s %s)",
                          self._session.peer, info.lastStatusCode,
                          info.lastReason)
+            self.disconnected_at = time.monotonic()
             self._session._on_disconnected()
             self._session.hangup()
 
@@ -340,6 +351,9 @@ class SipPhone:
         self._account: Optional[_Account] = None
         self._busy = threading.Lock()
         self._started = False
+        # Every pj.Call we made that is not destroyed yet. The strong
+        # reference keeps them away from the garbage collector.
+        self._calls: dict[int, _Call] = {}
 
     # -- lifecycle ----------------------------------------------------------
     def start(self, timeout: float = 15.0, log_level: int = 1) -> None:
@@ -408,6 +422,9 @@ class SipPhone:
             return
         self._started = False
         try:
+            # Now, while the endpoint lives, not at interpreter exit after
+            # libDestroy(), which aborts.
+            self._destroy_old_calls(everything=True)
             if self._account is not None:
                 self._account.shutdown()
                 self._account = None
@@ -441,6 +458,7 @@ class SipPhone:
             return None
 
         self._register_thread()
+        self._destroy_old_calls()
         session = CallSession(self, inbound=False, peer=number)
         session._on_close = self._release
         try:
@@ -499,6 +517,7 @@ class SipPhone:
 
     def _run_handler(self, session: CallSession) -> None:
         self._register_thread()
+        self._destroy_old_calls()
         try:
             if self.on_ringing is not None:
                 # Whatever this costs is spent on time the caller expects to
@@ -529,6 +548,41 @@ class SipPhone:
         return f"sip:{number}@{self.cfg.server}:{self.cfg.port}"
 
     # -- internals ----------------------------------------------------------
+    def _destroy_old_calls(self, everything: bool = False) -> None:
+        """Destroy finished pj.Calls, from a call thread PJSIP knows.
+
+        ~Call hangs up whatever call holds its id at that moment, and pjsua
+        hands ids out again round-robin. Left to the garbage collector (a
+        session and its call refer to each other), a finished call gets
+        destroyed whenever and wherever the collector next runs: on a doorbell
+        thread while a new call rings on the reused id, pjlib aborts the
+        process ("Calling pjlib from unknown/external thread"); on a PJSIP
+        thread it silently hangs up the new call.
+
+        So they are kept, and destroyed here when the next call starts: on a
+        registered thread, long after PJSIP finished with them, and only if
+        their id is free. The session's media port goes with its call, for
+        the reason in CallSession._teardown_media.
+        """
+        now = time.monotonic()
+        for key in list(self._calls):
+            call = self._calls[key]
+            if not everything:
+                if (call.disconnected_at is None
+                        or now - call.disconnected_at < CALL_DESTROY_AFTER):
+                    continue
+                try:
+                    if call.isActive():     # its id is some other call's now
+                        continue
+                except pj.Error:
+                    continue
+            del self._calls[key]
+            session = call._session
+            if session._call is call:
+                session._call = None
+            session._port = None    # ~AudioMediaPort runs now, on this thread
+            del call, session       # the last references: ~Call runs now too
+
     def _release(self) -> None:
         if self._busy.locked():
             try:
